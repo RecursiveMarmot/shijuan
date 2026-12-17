@@ -8,7 +8,7 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        google { content { includeGroupByRegex("com[.]android.*|androidx[.].*|com[.]google[.]android.*|com[.]google[.]testing.*") } }
+        google { content { includeGroupByRegex("com[.]android.*|androidx[.].*|com[.]google[.]android.*|com[.]google[.]testing.*|com[.]google[.]mlkit.*|com[.]google[.]firebase.*") } }
         mavenCentral()
     }
 }

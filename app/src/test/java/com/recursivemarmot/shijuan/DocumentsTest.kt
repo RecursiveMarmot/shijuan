@@ -8,6 +8,12 @@ import java.io.File
 import java.util.zip.*
 
 class DocumentsTest {
+    @Test fun modelEndpoint() {
+        assertEquals("https://api.deepseek.com/chat/completions",endpoint("https://api.deepseek.com"))
+        assertEquals("https://example.org/v1/chat/completions",endpoint("https://example.org/v1/"))
+        listOf("http://example.org","https://user@example.org","https://example.org?token=x")
+            .forEach { assertTrue(runCatching { endpoint(it) }.isFailure) }
+    }
     @Test fun archiveAccess() {
         val root=JSONObject("""{"metadata":{"identifier":"abc","licenseurl":"https://creativecommons.org/publicdomain/mark/1.0/"},"files":[{"name":"a b.pdf","size":"200"},{"name":"x.epub","size":200,"private":"true"}]}""")
         assertEquals("https://archive.org/download/abc/a%20b.pdf",archiveFiles("abc",root).single().url)

@@ -1,5 +1,6 @@
 @echo off
 setlocal
+set "ORG_GRADLE_PROJECT_personalRelease=true"
 cd /d "%~dp0"
 set "BASE=D:\applicationData\Shijuan"
 set "GRADLE_USER_HOME=%BASE%\Gradle\cache"

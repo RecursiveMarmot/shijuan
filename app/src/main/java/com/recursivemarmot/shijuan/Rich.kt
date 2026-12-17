@@ -123,7 +123,7 @@ fun layoutDoc(file:File,type:String):LayoutDoc = ZipFile(file).use { zip ->
 }
 
 @Composable
-fun RichView(file:File,type:String,night:Boolean,size:Int) {
+fun RichView(file:File,type:String,night:Boolean,size:Int,paper:Int,font:Int,leading:Double,gutter:Int) {
     var doc by remember(file) { mutableStateOf<LayoutDoc?>(null) }
     var failed by remember(file) { mutableStateOf(false) }
     LaunchedEffect(file) {
@@ -136,9 +136,10 @@ fun RichView(file:File,type:String,night:Boolean,size:Int) {
         return
     }
     Text("图文预览 · 滚动阅读，切回文字模式可记笔记",Modifier.padding(8.dp),style=MaterialTheme.typography.labelMedium)
-    val bg = if (night) "#191918" else "#fcf9f2"
+    val bg = if (night) "#191918" else "#"+papers.getOrElse(paper){papers.first()}.toString(16).takeLast(6)
+    val family=listOf("serif","sans-serif","monospace").getOrElse(font){"serif"}
     val ink = if (night) "#d1cdc4" else "#242321"
-    key(night,size) {
+    key(night,size,paper,font,leading,gutter) {
         AndroidView(modifier=Modifier.fillMaxSize(),factory={ ctx ->
             WebView(ctx).apply {
                 settings.apply {
@@ -169,7 +170,7 @@ fun RichView(file:File,type:String,night:Boolean,size:Int) {
                 }
                 val head = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width">
                     <meta http-equiv="Content-Security-Policy" content="default-src 'none';img-src https://book.invalid;style-src 'unsafe-inline'">
-                    <style>body{background:$bg;color:$ink;font:${size}px serif;margin:16px;line-height:1.75;overflow-wrap:anywhere}
+                    <style>body{background:$bg;color:$ink;font:${size}px $family;margin:16px ${gutter}px;line-height:$leading;overflow-wrap:anywhere}
                     img{display:block;max-width:100%;height:auto;margin:auto}table{border-collapse:collapse;display:block;overflow:auto}
                     td,th{border:1px solid #888;padding:6px;min-width:4em}td p{margin:0}blockquote{margin:1em;border-left:3px solid #579ddd;padding-left:1em}
                     h1{font-size:1.5em}h2{font-size:1.3em}pre{white-space:pre-wrap}</style>"""

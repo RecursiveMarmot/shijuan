@@ -13,10 +13,10 @@ private fun json(url:String) = fetch(url).use {
     JSONObject(source.readUtf8())
 }
 
-fun commons(raw:String):List<Hit> {
+fun commons(raw:String,page:Int=0):List<Hit> {
     val q=raw.removeSurrounding("《","》")
     val url="https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrlimit=30&prop=imageinfo&iiprop=url%7Cmime%7Csize&format=json".toHttpUrl()
-        .newBuilder().addQueryParameter("gsrsearch","filetype:pdf $q").build()
+        .newBuilder().addQueryParameter("gsroffset",(page*30).toString()).addQueryParameter("gsrsearch","filetype:pdf $q").build()
     return parseCommons(json(url.toString()))
 }
 
@@ -39,12 +39,12 @@ private val license=Regex("""https?://creativecommons\.org/(publicdomain/(mark|z
 private val identifier=Regex("[a-zA-Z0-9_][a-zA-Z0-9._-]*")
 private val slots=Semaphore(3)
 
-suspend fun archives(raw:String):List<Hit> = coroutineScope {
+suspend fun archives(raw:String,page:Int=0):List<Hit> = coroutineScope {
     val term=translatedTitle(raw).filter { it.isLetterOrDigit() || it==' ' }.trim().take(120)
     if(term.isBlank()) return@coroutineScope emptyList()
     val q="(title:(\"$term\") OR creator:(\"$term\")) AND mediatype:texts AND licenseurl:(*creativecommons.org*)"
     val url="https://archive.org/advancedsearch.php?rows=5&output=json".toHttpUrl().newBuilder()
-        .addQueryParameter("fl[]","identifier,title,licenseurl").addQueryParameter("q",q).build()
+        .addQueryParameter("page",(page+1).toString()).addQueryParameter("fl[]","identifier,title,licenseurl").addQueryParameter("q",q).build()
     val docs=json(url.toString()).getJSONObject("response").getJSONArray("docs")
     (0 until docs.length()).map { i ->
         async {

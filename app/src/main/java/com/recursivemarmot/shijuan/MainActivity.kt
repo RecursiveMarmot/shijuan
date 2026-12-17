@@ -55,7 +55,7 @@ fun action(icon: ImageVector, label: String, click: () -> Unit) {
 fun heading(title: String, tools: @Composable RowScope.() -> Unit = {}) {
     Row(Modifier.fillMaxWidth().padding(start = 20.dp, top = 8.dp, end = 8.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), fontSize = 29.sp, fontWeight = FontWeight.Bold)
+        Text(title, Modifier.weight(1f), fontSize = 32.sp, letterSpacing=(-.7).sp, fontWeight = FontWeight.Bold)
         tools()
     }
 }
@@ -66,7 +66,7 @@ fun field(value: String, hint: String, change: (String) -> Unit, submit: (() -> 
         singleLine = true, placeholder = { Text(hint) },
         leadingIcon = { Icon(Icons.Outlined.Search, null) },
         trailingIcon = { if (value.isNotEmpty()) action(Icons.Outlined.Close,"清空") { change("") } },
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent,
             unfocusedIndicatorColor = Color.Transparent, focusedContainerColor = colors.surfaceVariant,
             unfocusedContainerColor = colors.surfaceVariant),
@@ -76,17 +76,21 @@ fun field(value: String, hint: String, change: (String) -> Unit, submit: (() -> 
 
 @Composable
 fun choices(labels: List<String>, value: Int, choose: (Int) -> Unit) {
-    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
-        labels.forEachIndexed { i, text ->
-            Column(Modifier.clickable { choose(i) }.padding(horizontal = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(text, Modifier.padding(vertical = 14.dp),
-                    color = if (value == i) colors.primary else colors.onSurfaceVariant)
-                if (value == i) Spacer(Modifier.size(28.dp, 3.dp).background(colors.primary))
+    if (labels.size <= 4 && labels.all { it.length <= 6 }) {
+        Box(Modifier.padding(horizontal=16.dp,vertical=8.dp)) { Segment(labels,value,choose) }
+    } else {
+        LazyRow(contentPadding=PaddingValues(horizontal=18.dp,vertical=10.dp),
+            horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            items(labels.size) { i ->
+                val active = i==value
+                Surface(onClick={ choose(i) },shape=RoundedCornerShape(24.dp),
+                    color=if(active) colors.onSurface else colors.surfaceVariant,
+                    contentColor=if(active) colors.surface else colors.onSurface) {
+                    Text(labels[i],Modifier.padding(horizontal=16.dp,vertical=10.dp),fontSize=14.sp)
+                }
             }
         }
     }
-    HorizontalDivider(color = colors.outlineVariant)
 }
 
 @Composable
@@ -102,23 +106,43 @@ fun Home(vm: LibraryModel) {
             isAppearanceLightNavigationBars = !night
         }
     }
-    val bg = if (night) Color(0xff15171a) else Color.White
-    val palette = if (night) darkColorScheme(background = bg, surface = bg, primary = Color(0xff78b7ff),
-        onSurface = Color(0xffe9e7e3), onBackground = Color(0xffe9e7e3), surfaceVariant = Color(0xff262a30),
-        onSurfaceVariant = Color(0xffabb1bb), outlineVariant = Color(0xff34383f))
-    else lightColorScheme(background = bg, surface = bg, primary = Color(0xff0066cc),
-        onSurface = Color(0xff181a1e), onBackground = Color(0xff181a1e), surfaceVariant = Color(0xfff3f4f6),
-        onSurfaceVariant = Color(0xff606570), outlineVariant = Color(0xffe6e8eb))
-    MaterialTheme(colorScheme = palette) {
+    val bg = if (night) Color(0xff111113) else Color(0xfff6f5f3)
+    val palette = if (night) darkColorScheme(background=bg,surface=Color(0xff222125),
+        primary=Color(0xffffb495),onPrimary=Color(0xff44192a),onSurface=Color(0xfff5f2ee),
+        onBackground=Color(0xfff5f2ee),surfaceVariant=Color(0xff302f34),onSurfaceVariant=Color(0xffbbb7bf),
+        outlineVariant=Color(0xff403e44),primaryContainer=Color(0xff543044),onPrimaryContainer=Color(0xffffd8c9))
+    else lightColorScheme(background=bg,surface=Color.White,primary=Color(0xff913950),
+        onPrimary=Color.White,onSurface=Color(0xff201e21),onBackground=Color(0xff201e21),
+        surfaceVariant=Color(0xffeae8e8),onSurfaceVariant=Color(0xff69656a),outlineVariant=Color(0xffdedbdc),
+        primaryContainer=Color(0xffffe2d5),onPrimaryContainer=Color(0xff571e34))
+    MaterialTheme(colorScheme=palette,shapes=Shapes(small=RoundedCornerShape(12.dp),
+        medium=RoundedCornerShape(16.dp),large=RoundedCornerShape(22.dp),extraLarge=RoundedCornerShape(28.dp))) {
         val bar = remember { SnackbarHostState() }
         LaunchedEffect(vm) { vm.messages.collect { bar.showSnackbar(it) } }
         var tab by rememberSaveable { mutableIntStateOf(0) }
-        val tabs = listOf("书架","找书","笔记","设置")
-        val icons = listOf(Icons.Outlined.MenuBook, Icons.Outlined.Search, Icons.Outlined.Edit, Icons.Outlined.Settings)
+        val tabs = listOf("书架","搜索","设置")
+        val icons = listOf(Icons.Outlined.LibraryBooks, Icons.Outlined.Search, Icons.Outlined.Settings)
         val books by vm.books.collectAsState()
         val notes by vm.notes.collectAsState()
         val current = vm.current
         val picker = rememberLauncherForActivityResult(OpenMultipleDocuments()) { vm.importFiles(it) }
+        val convertPicker = rememberLauncherForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+        ) { uri -> if (uri != null) vm.importFiles(listOf(uri),convert = true) }
+        var importing by rememberSaveable { mutableStateOf(false) }
+        if (importing) Panel("导入书籍",{ importing=false }) {
+            Group {
+                Entry(Icons.Outlined.FolderOpen,"从设备导入","PDF、EPUB、Word、TXT · 支持多选") {
+                    importing=false
+                    picker.launch(arrayOf("*/*"))
+                }
+                HorizontalDivider(color=colors.outlineVariant)
+                Entry(Icons.Outlined.DocumentScanner,"导入并转换 PDF","保留原件，在本机识别文字并重新分页") {
+                    importing=false
+                    convertPicker.launch(arrayOf("application/pdf"))
+                }
+            }
+        }
         BackHandler(current == null && tab != 0) { tab = 0 }
         val holder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
         Scaffold(snackbarHost = { SnackbarHost(bar) }, bottomBar = {
@@ -129,13 +153,13 @@ fun Home(vm: LibraryModel) {
                 }
                 if (current == null) {
                     HorizontalDivider(color = colors.outlineVariant)
-                    Row(Modifier.fillMaxWidth().navigationBarsPadding()) {
+                    Row(Modifier.fillMaxWidth().background(colors.surface).navigationBarsPadding()) {
                         tabs.forEachIndexed { i, name ->
                             val tint = if (tab == i) colors.primary else colors.onSurfaceVariant
                             Column(Modifier.weight(1f).clickable { tab = i }.padding(vertical = 8.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(icons[i], null, tint = tint)
-                                Text(name, color = tint, fontSize = 12.sp)
+                                Icon(icons[i], null, modifier=Modifier.size(25.dp), tint = tint)
+                                Text(name, color = tint, fontSize = 12.sp,fontWeight=if(tab==i) FontWeight.Bold else FontWeight.Normal)
                             }
                         }
                     }
@@ -147,9 +171,8 @@ fun Home(vm: LibraryModel) {
                     Reader(vm, current, notes.filter { it.book == current.id }, night, options)
                 } else holder.SaveableStateProvider(tab) {
                     when (tab) {
-                        0 -> Shelf(vm, books) { picker.launch(arrayOf("*/*")) }
+                        0 -> Shelf(vm, books) { importing = true }
                         1 -> Discover(vm)
-                        2 -> Notebook(vm, notes, books)
                         else -> Settings(vm, mode)
                     }
                 }
@@ -194,130 +217,197 @@ fun Shelf(vm: LibraryModel, books: List<Book>, pick: () -> Unit) {
     var favorites by rememberSaveable { mutableStateOf(false) }
     var selected by remember { mutableStateOf<Book?>(null) }
     var confirm by remember { mutableStateOf(false) }
+    var list by rememberSaveable { mutableStateOf(false) }
+    var ordering by rememberSaveable { mutableIntStateOf(0) }
+    var arrange by remember { mutableStateOf(false) }
+    val visible = remember(books,query,favorites,ordering) {
+        val results = books.filter { (!favorites || it.favorite) &&
+            (it.title.contains(query,true) || it.fileName.contains(query,true)) }
+        when(ordering) {
+            1 -> results.sortedBy { it.title }
+            2 -> results.sortedBy { it.type }
+            else -> results.sortedByDescending { it.opened }
+        }
+    }
+    val recent = books.maxByOrNull { it.opened }?.takeIf { it.opened>0 && !filter && !favorites }
+    BackHandler(filter || favorites) {
+        if(filter) { filter=false; query="" } else favorites=false
+    }
     heading("书架") {
-        action(if (favorites) Icons.Outlined.Star else Icons.Outlined.StarOutline,"收藏") { favorites = !favorites }
-        action(Icons.Outlined.Search, "搜索书架") { filter = !filter; query = "" }
-        action(Icons.Outlined.Add, "导入文件", pick)
+        action(Icons.Outlined.Search,"搜索书架") { filter=!filter; query="" }
+        action(Icons.Outlined.MoreHoriz,"书架布局与排序") { arrange=true }
+        FilledIconButton(pick) { Icon(Icons.Outlined.Add,"导入文件") }
     }
-    if (filter) field(query, "搜索书名或文件名", { query = it })
-    books.firstOrNull()?.takeIf { it.opened > 0 }?.let { last ->
-        Row(Modifier.fillMaxWidth().clickable { vm.open(last) }.padding(horizontal = 20.dp, vertical = 15.dp)) {
-            Text("最近阅读 · " + last.title + "  " + ((last.page + 1) * 100 / last.total) + "%",
-                Modifier.weight(1f), color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("继续阅读", color = colors.primary)
-        }
-    }
-    HorizontalDivider(color = colors.outlineVariant)
-    if (books.isEmpty()) {
-        Column(Modifier.fillMaxWidth().padding(top = 80.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(Icons.Outlined.MenuBook, null, Modifier.size(54.dp), tint = colors.primary)
-            Text("把第一本书放进拾卷", Modifier.padding(16.dp), fontSize = 20.sp)
-            Text("支持 PDF、EPUB、DOCX 和 TXT", color = colors.onSurfaceVariant, fontSize = 14.sp)
-            Button(pick, Modifier.padding(top = 26.dp)) { Text("导入文件") }
-        }
-    } else LazyVerticalGrid(GridCells.Adaptive(96.dp), contentPadding = PaddingValues(18.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        items(books.filter { (!favorites || it.favorite) && (it.title.contains(query,true) || it.fileName.contains(query,true)) },
-            key = { it.id }) { book ->
-            Column(Modifier.combinedClickable(onClick = { vm.open(book) }, onLongClick = { selected = book })) {
-                Cover(book, vm.file(book.id))
-                Text((if (book.favorite) "★ " else "") + book.title, Modifier.padding(top = 5.dp),
-                    maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
+    if (filter) field(query,"搜索书名或文件名",{ query=it })
+    if(arrange) Panel("显示与排序",{ arrange=false }) {
+        Segment(listOf("封面","列表"),if(list) 1 else 0) { list=it==1 }
+        Group {
+            listOf("最近阅读","按书名","按格式").forEachIndexed { i,label ->
+                Entry(if(i==ordering) Icons.Outlined.CheckCircle else Icons.Outlined.Circle,label) {
+                    ordering=i; arrange=false
+                }
             }
         }
-        item { Box(Modifier.aspectRatio(.69f).border(1.dp,colors.outlineVariant).clickable(onClick = pick),
-            contentAlignment = Alignment.Center) { Text("＋ 添加书籍", color = colors.onSurfaceVariant) } }
+    }
+    LazyVerticalGrid(if(list) GridCells.Fixed(1) else GridCells.Adaptive(96.dp),
+        contentPadding=PaddingValues(horizontal=18.dp,vertical=12.dp),
+        horizontalArrangement=Arrangement.spacedBy(16.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
+        if (recent!=null) item(span={ GridItemSpan(maxLineSpan) }) {
+            Surface(onClick={ vm.open(recent) },color=colors.surface,shape=RoundedCornerShape(22.dp)) {
+                Row(Modifier.padding(17.dp),verticalAlignment=Alignment.CenterVertically,
+                    horizontalArrangement=Arrangement.spacedBy(18.dp)) {
+                    Box(Modifier.width(86.dp)) { Cover(recent,vm.file(recent.id)) }
+                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                        Text("继续阅读",color=colors.primary,fontSize=13.sp,fontWeight=FontWeight.Bold)
+                        Text(recent.title,fontFamily=FontFamily.Serif,fontSize=20.sp,lineHeight=25.sp,
+                            maxLines=2,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.SemiBold)
+                        val fraction=(recent.page+1f)/recent.total
+                        LinearProgressIndicator(progress={ fraction }, modifier=Modifier.fillMaxWidth().height(4.dp),
+                            trackColor=colors.surfaceVariant)
+                        Text(recent.type+"   ·   已读 "+(fraction*100).toInt()+"%",fontSize=13.sp,color=colors.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+        if(books.isNotEmpty()) item(span={ GridItemSpan(maxLineSpan) }) {
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Text(if(filter) "搜索结果" else if(favorites) "我的收藏" else "全部藏书",
+                    fontWeight=FontWeight.Bold,fontSize=22.sp)
+                Text("  "+visible.size,color=colors.onSurfaceVariant,modifier=Modifier.weight(1f))
+                TextButton({ favorites=!favorites }) { Text(if(favorites) "显示全部" else "只看收藏") }
+            }
+        }
+        if(visible.isEmpty()) item(span={ GridItemSpan(maxLineSpan) }) {
+            Column(Modifier.fillMaxWidth().padding(vertical=52.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+                Icon(Icons.Outlined.LibraryBooks,null,Modifier.size(48.dp),tint=colors.primary)
+                Text(when { books.isEmpty()->"把第一本书放进 Margin"; favorites->"没有符合条件的收藏"; else->"没有找到这本书" },
+                    Modifier.padding(14.dp),fontWeight=FontWeight.Bold,fontSize=19.sp)
+                if(books.isEmpty()) Button(pick) { Text("导入书籍") }
+                else TextButton({ favorites=false; query=""; filter=false }) { Text("查看全部藏书") }
+            }
+        }
+        items(visible,key={ it.id }) { book ->
+            val open = Modifier.combinedClickable(onClick={ vm.open(book) },onLongClick={ selected=book })
+            val caption = (if(book.favorite) "★ " else "")+book.title
+            if(list) Row(Modifier.clip(RoundedCornerShape(16.dp)).background(colors.surface).then(open).padding(12.dp),
+                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)) {
+                Box(Modifier.width(48.dp)) { Cover(book,vm.file(book.id)) }
+                Column(Modifier.weight(1f)) {
+                    Text(caption,maxLines=2,fontWeight=FontWeight.SemiBold,overflow=TextOverflow.Ellipsis)
+                    Text(book.type+"  ·  "+(book.page+1)+" / "+book.total,fontSize=13.sp,color=colors.onSurfaceVariant)
+                }
+                action(Icons.Outlined.MoreHoriz,"管理书籍") { selected=book }
+            } else Column(open) {
+                Cover(book,vm.file(book.id))
+                Text(caption,Modifier.padding(top=8.dp),maxLines=2,overflow=TextOverflow.Ellipsis,
+                    fontWeight=FontWeight.Medium,fontSize=14.sp,lineHeight=19.sp)
+                Text(book.type+" · "+if(book.opened==0L) "未读" else ((book.page+1)*100/book.total).toString()+"%",
+                    fontSize=12.sp,color=colors.onSurfaceVariant)
+            }
+        }
     }
     selected?.let { book ->
         val close = { selected = null; confirm = false }
-        AlertDialog(onDismissRequest = close, title = { Text(book.title) },
-            text = { if (confirm) Text("仅移除本机副本，保留笔记与外部原件。") else
-                TextButton({ vm.star(book); close() }) { Text(if (book.favorite) "取消收藏" else "收藏") } },
-            confirmButton = { TextButton({ if (confirm) { vm.remove(book); close() } else confirm = true }) {
-                Text(if (confirm) "确认移除" else "移出书架", color = colors.error)
-            } }, dismissButton = { TextButton(close) { Text("取消") } })
-    }
-}
-
-@Composable
-fun Discover(vm: LibraryModel) {
-    val context = LocalContext.current
-    var query by rememberSaveable { mutableStateOf("") }
-    var category by rememberSaveable { mutableIntStateOf(0) }
-    var download by remember { mutableStateOf<Hit?>(null) }
-    fun submit() = vm.search(query, category)
-    heading("找书") { TextButton(::submit) { Text("搜索") } }
-    field(query, "输入书名、作者或 HTTPS 文件链接", {
-        query = it
-        vm.search("",category)
-    }, ::submit)
-    val order = listOf(0,7,6,8,9,1,2,3,4,5)
-    choices(order.map { if(it==0) "综合" else providers[it-1] },order.indexOf(category)) { category = order[it]; submit() }
-    val prefs by vm.options.collectAsState()
-    val free = prefs[intPreferencesKey("freeOnly")] == 1
-    val direct = query.trim().startsWith("https://")
-    var language by rememberSaveable { mutableIntStateOf(0) }
-    if(category==7 && !direct) choices(listOf("全部文学","中文","英文"),language) { language=it }
-    val visible = when {
-        category==7 && !direct -> filtered(if(query.isBlank()) literature("") else vm.results,free).filter { matchesLanguage(it,language) }
-        category==6 && query.isBlank() -> filtered(chinese(""),free)
-        else -> filtered(vm.results,free && !direct)
-    }
-    if (!direct) Row(Modifier.fillMaxWidth().padding(horizontal=18.dp),verticalAlignment=Alignment.CenterVertically) {
-        Text("仅显示免费下载", Modifier.weight(1f))
-        Switch(free,{ vm.set("freeOnly",if(it) 1 else 0) })
-    }
-    if (vm.searching) LinearProgressIndicator(Modifier.fillMaxWidth())
-    if(category==7 && query.isBlank()) Text("文学精选 · "+visible.size+" 本 · 输入书名或作者联网检索",Modifier.padding(horizontal=18.dp),fontSize=13.sp)
-    else if (!direct) Text(if(vm.searchInfo.isEmpty()) {
-        if(category==0) "综合搜索会向七个在线来源发送关键词。" else if(category==6) "中文精选 + 维基共享资源和互联网档案馆" else "输入关键词后搜索"
-    } else vm.searchInfo + " · 显示 " + visible.size + " 条",
-        Modifier.padding(horizontal=18.dp,vertical=6.dp),fontSize=13.sp,color=colors.onSurfaceVariant)
-    if (!vm.searching && visible.isEmpty() && vm.searchInfo.isNotEmpty())
-        Text(if(free) "暂无免费文件，可关闭筛选查看书目或切换来源。" else "未找到资源，试试英文书名。",
-            Modifier.padding(18.dp))
-    LazyColumn {
-        if (!direct && !free && query.isNotBlank() && category in listOf(0,6,7)) item {
-            Text("站外搜书 · 阅读权限以平台为准",Modifier.padding(horizontal=18.dp),fontSize=13.sp)
-            Row(Modifier.horizontalScroll(rememberScrollState())) {
-                domesticLinks(query.trim()).forEach { (name,link) ->
-                    TextButton({
-                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }
-                            .onFailure { vm.messages.tryEmit("没有可用的浏览器") }
-                    }) { Text(name+" ↗") }
-                }
+        if (!confirm) Panel(book.title,close) {
+            Group {
+                Entry(Icons.Outlined.PlayArrow,"打开书籍") { close(); vm.open(book) }
+                Entry(Icons.Outlined.Star,if(book.favorite) "取消收藏" else "加入收藏") { vm.star(book); close() }
+                Entry(Icons.Outlined.DeleteOutline,"移出书架") { confirm=true }
             }
-        }
-        items(visible,key={ it.url }) { item ->
-            Row(Modifier.padding(horizontal = 18.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(item.title, fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                    Text(item.info, Modifier.padding(top = 8.dp), color = colors.onSurfaceVariant, fontSize = 13.sp)
-                }
-                TextButton({
-                    if (item.format != null) download = item
-                    else runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.url))) }
-                        .onFailure { vm.messages.tryEmit("没有可用的浏览器") }
-                }) { Text(if (item.format == null) "查看来源" else if (direct) "下载" else "免费 " + item.format) }
-            }
-            HorizontalDivider(color = colors.outlineVariant)
-        }
-    }
-    download?.let { hit ->
-        AlertDialog(onDismissRequest = { download = null }, title = { Text("下载并加入书架？") },
-            text = { Text(hit.title + "\n" + Uri.parse(hit.url).host + "\n请确认有权下载，可能使用移动数据。") },
-            confirmButton = { TextButton({ vm.download(hit); download = null }, enabled = vm.status.isEmpty()) { Text("下载") } },
-            dismissButton = { TextButton({ download = null }) { Text("取消") } })
+        } else AlertDialog(onDismissRequest=close,title={ Text("移出书架？") },
+            text={ Text("将移除本机副本和识别缓存，保留笔记与外部原件。") },
+            confirmButton={ TextButton({ vm.remove(book); close() }) { Text("确认移除",color=colors.error) } },
+            dismissButton={ TextButton(close) { Text("取消") } })
     }
 }
 
 @Composable
 fun Settings(vm: LibraryModel, mode: Int) {
+    var detail by rememberSaveable { mutableIntStateOf(0) }
+    val export = rememberLauncherForActivityResult(CreateDocument("text/markdown")) { it?.let(vm::export) }
+    val prefs by vm.options.collectAsState()
+    fun number(key:String,default:Int=0) = prefs[intPreferencesKey(key)] ?: default
     heading("设置")
-    Column(Modifier.verticalScroll(rememberScrollState())) {
-        Text("外观", Modifier.padding(20.dp), fontWeight = FontWeight.Bold)
-        choices(listOf("跟随系统","日间","夜间"), mode) { vm.set("theme", it) }
-        Text("拾卷  0.6.0 · 本地测试版", Modifier.padding(20.dp), fontSize = 18.sp)
-        Text("长按封面可以收藏或移除。文档副本、进度与笔记保存在本机，清除应用数据或卸载前请先导出笔记。\n\nDOCX 和 EPUB 可切换图文版，部分特殊排版可能缺失。文字 PDF 点选字后拖动添加高亮。请仅打开可信文件。\n\n在线查询会把搜索词发送至所选书目服务。下载期间请保持应用运行。", Modifier.padding(horizontal = 20.dp), color = colors.onSurfaceVariant)
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal=18.dp,vertical=8.dp),
+        verticalArrangement=Arrangement.spacedBy(12.dp)) {
+        Text("外观",fontWeight=FontWeight.SemiBold,fontSize=19.sp)
+        Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+            listOf("跟随系统","日间","夜间").forEachIndexed { i,label ->
+                Surface(onClick={vm.set("theme",i)},modifier=Modifier.weight(1f),shape=RoundedCornerShape(18.dp),
+                    border=BorderStroke(if(mode==i) 2.dp else .5.dp,if(mode==i) colors.primary else colors.outlineVariant)) {
+                    Column(Modifier.padding(10.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+                        Box(Modifier.fillMaxWidth().height(68.dp).clip(RoundedCornerShape(10.dp))) {
+                            Row {
+                                val halves=if(i==0) listOf(false,true) else listOf(i==2)
+                                halves.forEach { dark ->
+                                    Box(Modifier.weight(1f).fillMaxHeight().background(if(dark) Color(0xff252327) else Color(0xfff6efe1)))
+                                }
+                            }
+                            Text("Aa",Modifier.align(Alignment.Center),fontSize=27.sp,fontFamily=FontFamily.Serif,
+                                color=if(i==2) Color.White else if(i==1) Color(0xff292429) else Color(0xffd17252))
+                        }
+                        Text(label,Modifier.padding(top=8.dp),fontSize=13.sp,fontWeight=FontWeight.Medium)
+                        Icon(if(mode==i) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                            null,Modifier.padding(top=4.dp).size(18.dp),tint=if(mode==i) colors.primary else colors.outlineVariant)
+                    }
+                }
+            }
+        }
+        Text("阅读",Modifier.padding(top=6.dp),fontWeight=FontWeight.SemiBold,fontSize=19.sp)
+        Group {
+            Entry(Icons.Outlined.TextFields,"文字与纸张",paperNames.getOrElse(number("paper")){"暖纸"}+
+                " · "+number("size",19)+" 号") { detail=4 }
+            HorizontalDivider(Modifier.padding(start=50.dp),color=colors.outlineVariant)
+            Entry(Icons.Outlined.TouchApp,"翻页与手势") { detail=2 }
+        }
+        Text("搜索与助手",Modifier.padding(top=6.dp),fontWeight=FontWeight.SemiBold,fontSize=19.sp)
+        Group {
+            ToggleRow("仅显示免费下载",number("freeOnly")==1) { vm.set("freeOnly",if(it) 1 else 0) }
+            HorizontalDivider(Modifier.padding(start=16.dp),color=colors.outlineVariant)
+            Entry(Icons.Outlined.AutoAwesome,"AI 与模型服务","模型、API Key 与连接测试") { detail=1 }
+        }
+        Text("数据",Modifier.padding(top=6.dp),fontWeight=FontWeight.SemiBold,fontSize=19.sp)
+        Group {
+            Entry(Icons.Outlined.FileDownload,"导出笔记与书签","保存为 Markdown 文件") { export.launch("Margin笔记.md") }
+            HorizontalDivider(Modifier.padding(start=50.dp),color=colors.outlineVariant)
+            Entry(Icons.Outlined.Lock,"存储与隐私") { detail=3 }
+        }
+        Row(Modifier.padding(vertical=16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)) {
+            Image(androidx.compose.ui.res.painterResource(R.drawable.margin_art),null,
+                Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)))
+            Column {
+                Text("Margin",fontFamily=FontFamily.Serif,fontSize=21.sp)
+                Text("版本 "+LocalContext.current.let { it.packageManager.getPackageInfo(it.packageName,0).versionName },
+                    color=colors.onSurfaceVariant,fontSize=13.sp)
+            }
+        }
+    }
+    if (detail!=0) Panel(listOf("","模型服务","翻页与手势","存储与隐私","文字与纸张")[detail],{ detail=0 }) {
+        when(detail) {
+            1 -> ModelSettings()
+            2 -> {
+                Text("PDF 点按翻页")
+                Segment(listOf("右侧下一页","左侧下一页","仅滑动"),number("tapMode")) { vm.set("tapMode",it) }
+                Group {
+                    ToggleRow("原版 PDF 上下滚动",number("pdfScroll")==1) { vm.set("pdfScroll",if(it) 1 else 0) }
+                    ToggleRow("重排 PDF 上下滚动",number("readingScroll")==1) { vm.set("readingScroll",if(it) 1 else 0) }
+                    ToggleRow("其他文字上下滚动",number("scroll")==1) { vm.set("scroll",if(it) 1 else 0) }
+                }
+                Text("轻点 PDF 中央开关菜单。长按正文后拖动选字，点页码可跳转或查看书签与批注。普通模式下双指缩放，双击还原。",color=colors.onSurfaceVariant)
+            }
+            4 -> {
+                val size=number("size",19)
+                Text("正文字号   "+size,fontSize=size.sp,fontFamily=readingFont(number("readerFont")))
+                Slider(size.toFloat(),{vm.set("size",it.toInt())},valueRange=14f..32f)
+                Segment(listOf("衬线","无衬线","等宽"),number("readerFont")) { vm.set("readerFont",it) }
+                val dark=mode==2 || mode==0 && isSystemInDarkTheme()
+                PaperChooser(number("paper"),dark) {
+                    vm.set("paper",it)
+                    if(dark) vm.set("theme",1)
+                }
+                Text("适用于重排 PDF、EPUB、Word 和纯文本。原版 PDF 保留文件的页面颜色。",color=colors.onSurfaceVariant)
+            }
+            else -> Text("文件副本、进度与笔记保存在本机。卸载前请导出笔记。\n\n普通搜索向所选书源提交搜索词。智能搜索经确认后向模型发送搜索词和候选信息。阅读助手会先展示待发送的材料。\n\nPDF 识别在本机完成，数字和图表请对照原件。")
+        }
     }
 }

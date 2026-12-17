@@ -5,17 +5,17 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
 
 val providers = listOf("Open Library","Gutenberg","arXiv","世界银行","Crossref","中文搜书","文学","共享 PDF","开放馆藏")
-suspend fun searchProvider(query:String, provider:Int):List<Hit> {
-    if (provider == 7) return commons(query)
-    if (provider == 8) return archives(query)
+suspend fun searchProvider(query:String, provider:Int, page:Int=0):List<Hit> {
+    if (provider == 7) return commons(query,page)
+    if (provider == 8) return archives(query,page)
     if (provider == 6) return literature(query)
     if (provider == 5) return chinese(query)
-    if (provider < 3) return lookup(if(provider==1) translatedTitle(query) else query,provider)
+    if (provider < 3) return lookup(if(provider==1) translatedTitle(query) else query,provider,page)
     val url = if (provider == 3)
         "https://search.worldbank.org/api/v2/wds?format=json&rows=12&fl=display_title,pdfurl".toHttpUrl()
-            .newBuilder().addQueryParameter("qterm",query)
+            .newBuilder().addQueryParameter("os",(page*12).toString()).addQueryParameter("qterm",query)
     else "https://api.crossref.org/works?filter=type:book&rows=10&select=title,URL".toHttpUrl()
-        .newBuilder().addQueryParameter("query.title",catalogQuery(query))
+        .newBuilder().addQueryParameter("offset",(page*10).toString()).addQueryParameter(if(isIsbn(query)) "query.bibliographic" else "query.title",catalogQuery(query))
     return fetch(url.build().toString()).use {
         val source = it.body!!.source()
         require(!source.request(2_000_000))

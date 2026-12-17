@@ -15,7 +15,7 @@ import kotlinx.coroutines.sync.withLock
 import java.io.*
 
 class LibraryModel(private val app: Application) : AndroidViewModel(app) {
-    private val dao = Room.databaseBuilder(app, Library::class.java, "library.db").build().catalog()
+    private val dao = Room.databaseBuilder(app, Library::class.java, "library.db").addMigrations(preserveReaderData).build().catalog()
     val books = dao.shelf().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val notes = dao.notes().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val options = app.settings.data.stateIn(viewModelScope, SharingStarted.Eagerly, emptyPreferences())
@@ -28,52 +28,16 @@ class LibraryModel(private val app: Application) : AndroidViewModel(app) {
     fun file(id: String) = File(app.filesDir, id)
     var current by mutableStateOf<Book?>(null)
     var status by mutableStateOf("")
-    var searching by mutableStateOf(false)
-    var results by mutableStateOf<List<Hit>>(emptyList())
-    var searchInfo by mutableStateOf("")
-    private var searchJob: Job? = null
-
-    fun search(raw: String, category: Int) {
-        searchJob?.cancel()
-        results = emptyList()
-        searchInfo = ""
-        val query = raw.trim()
-        searching = false
-        if (query.isBlank()) return
-        if (query.startsWith("https://")) {
-            val name = Uri.parse(query).lastPathSegment ?: "网络文档"
-            results = listOf(Hit(name, "文件直链", query, "下载"))
-            return
-        }
-        searchJob = viewModelScope.launch {
-            searching = true
-            val sources = providerIds(category)
-            val parts = mutableMapOf<Int,List<Hit>>()
-            val failed = mutableListOf<String>()
-            try {
-                coroutineScope {
-                    sources.forEach { id ->
-                        launch {
-                            try {
-                                parts[id] = withContext(Dispatchers.IO) { searchProvider(query.removeSurrounding("《","》"),id) }
-                            } catch (e: CancellationException) { throw e }
-                            catch (e: Exception) {
-                                ensureActive()
-                                failed += providers[id]
-                            }
-                            results = aggregate(parts)
-                            searchInfo = "已完成 " + (parts.size + failed.size) + "/" + sources.size +
-                                if (failed.isEmpty()) "" else " · 暂不可用 " + failed.joinToString("、")
-                        }
-                    }
-                }
-            } finally { if (isActive) searching = false }
-        }
-    }
-
+    val gateway=AiGateway(app)
+    val explorer = Explorer(viewModelScope, gateway::chat)
     fun open(book: Book, index: Int = book.page) {
         current = book.copy(page = index.coerceIn(0, book.total - 1))
         position(book.id, current!!.page)
+    }
+    fun saveSheet(id: String, page: Int, start: Int) {
+        viewModelScope.launch {
+            app.settings.edit { it[longPreferencesKey("sheet:"+id)] = (page.toLong() shl 32) or start.toLong() }
+        }
     }
     fun position(id: String, page: Int) {
         viewModelScope.launch { dao.position(id, page, System.currentTimeMillis()) }
@@ -85,6 +49,7 @@ class LibraryModel(private val app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             gate.withLock {
                 dao.remove(book)
+                if (book.type == "PDF") PdfReading.clear(file(book.id))
                 if (!file(book.id).delete()) messages.tryEmit("未能清除文件副本")
             }
         }
@@ -104,11 +69,15 @@ class LibraryModel(private val app: Application) : AndroidViewModel(app) {
             val book = known ?: Book(id, title, type, name, total = count)
             check(temp.renameTo(file(id))) { "写入失败，请检查剩余空间" }
             try { dao.add(book) } catch (e: Exception) { file(id).delete(); throw e }
+            if (type == "PDF") viewModelScope.launch(Dispatchers.IO) {
+                runCatching { PdfReading.page(file(id),book.page) }
+            }
             book to true
         } finally { temp.delete() }
     }
 
-    private fun transfer(items: List<suspend () -> Pair<Book, Boolean>>) {
+    var convertOnOpen: String? = null
+    private fun transfer(items: List<suspend () -> Pair<Book, Boolean>>, convert: Boolean = false) {
         if (status.isNotEmpty() || items.isEmpty()) return
         viewModelScope.launch {
             var added = 0
@@ -121,7 +90,13 @@ class LibraryModel(private val app: Application) : AndroidViewModel(app) {
                     try {
                         val (book, fresh) = withContext(Dispatchers.IO) { task() }
                         if (fresh) added++ else duplicates++
-                        if (items.size == 1 && current == null) open(book)
+                        if (items.size == 1 && current == null) {
+                            if (convert && book.type == "PDF") {
+                                app.settings.edit { it[intPreferencesKey("reflow:"+book.id)] = 1 }
+                                convertOnOpen = book.id
+                            }
+                            open(book)
+                        }
                     } catch (e: CancellationException) { throw e }
                     catch (e: Exception) {
                         failed++
@@ -136,7 +111,7 @@ class LibraryModel(private val app: Application) : AndroidViewModel(app) {
             } finally { status = "" }
         }
     }
-    fun importFiles(uris: List<Uri>) = transfer(uris.map { uri ->
+    fun importFiles(uris: List<Uri>, convert: Boolean = false) = transfer(uris.map { uri ->
         suspend {
             val resolver = app.contentResolver
             val column = OpenableColumns.DISPLAY_NAME
@@ -145,7 +120,7 @@ class LibraryModel(private val app: Application) : AndroidViewModel(app) {
             } ?: uri.lastPathSegment ?: "文档"
             resolver.openInputStream(uri)!!.use { importOne(name, it) }
         }
-    })
+    }, convert)
     fun download(hit: Hit) = transfer(listOf(suspend {
         fetch(hit.url).use {
             val name = when (hit.format) {

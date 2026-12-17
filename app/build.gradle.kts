@@ -13,8 +13,15 @@ android {
         applicationId = "com.recursivemarmot.shijuan"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.6.0"
+        versionCode = 18
+        versionName = "1.1.0"
+    }
+    buildTypes.named("release") {
+        isDebuggable = false
+        // Keep local upgrades compatible with previously installed personal builds.
+        if (providers.gradleProperty("personalRelease").orNull == "true") {
+            signingConfig = signingConfigs.getByName("debug")
+        }
     }
     buildFeatures { compose = true }
     compileOptions {
@@ -28,6 +35,7 @@ ksp {
     arg("room.incremental", "true")
 }
 dependencies {
+    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     implementation("org.jsoup:jsoup:1.18.3")
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
@@ -42,4 +50,15 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+}
+
+if (providers.gradleProperty("personalRelease").orNull == "true") {
+    val apk = layout.buildDirectory.file("outputs/apk/release/app-release.apk")
+    val output = rootProject.file("Margin-${android.defaultConfig.versionName}-release.apk")
+    tasks.register("personalApk") {
+        dependsOn("assembleRelease")
+        inputs.file(apk)
+        outputs.file(output)
+        doLast { apk.get().asFile.copyTo(output, overwrite = true) }
+    }
 }

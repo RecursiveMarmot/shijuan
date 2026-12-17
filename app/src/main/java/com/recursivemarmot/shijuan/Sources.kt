@@ -20,7 +20,7 @@ val client = OkHttpClient.Builder()
 
 fun fetch(url: String): Response {
     require(url.toHttpUrl().isHttps) { "仅支持 HTTPS 链接" }
-    val response = client.newCall(Request.Builder().header("User-Agent","Shijuan/0.6 (https://github.com/RecursiveMarmot/shijuan)").url(url).build()).execute()
+    val response = client.newCall(Request.Builder().header("User-Agent","Shijuan/0.8 (https://github.com/RecursiveMarmot/shijuan)").url(url).build()).execute()
     if (!response.isSuccessful) {
         response.close()
         throw IOException("请求失败 HTTP " + response.code)
@@ -36,11 +36,11 @@ fun catalogQuery(raw: String) = when (raw.removeSurrounding("《", "》")) {
     else -> raw
 }
 
-fun lookup(query: String, category: Int): List<Hit> {
+fun lookup(query: String, category: Int, page:Int=0): List<Hit> {
     if (category == 2) {
         val url = "https://export.arxiv.org/api/query".toHttpUrl().newBuilder()
             .addQueryParameter("search_query", "all:" + query)
-            .addQueryParameter("max_results", "10").build()
+            .addQueryParameter("start",(page*10).toString()).addQueryParameter("max_results", "10").build()
         return fetch(url.toString()).use { response ->
             val source = response.body!!.source()
             require(!source.request(2_000_000))
@@ -49,10 +49,10 @@ fun lookup(query: String, category: Int): List<Hit> {
     }
     val free = category == 1
     val url = if (free) "https://gutendex.com/books/".toHttpUrl().newBuilder()
-        .addQueryParameter("search", query)
+        .addQueryParameter("search", query).addQueryParameter("page",(page+1).toString())
     else "https://openlibrary.org/search.json".toHttpUrl().newBuilder()
-        .addQueryParameter("q", catalogQuery(query)).addQueryParameter("limit", "16")
-        .addQueryParameter("fields","key,title,author_name,first_publish_year")
+        .addQueryParameter("q", if(isIsbn(query)) "isbn:"+canonical(query) else catalogQuery(query)).addQueryParameter("limit", "16")
+        .addQueryParameter("offset",(page*16).toString()).addQueryParameter("fields","key,title,author_name,first_publish_year")
     val json = fetch(url.build().toString()).use { response ->
         val source = response.body!!.source()
         require(!source.request(2_000_000)) { "结果过大，请缩小搜索范围" }

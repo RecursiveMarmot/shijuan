@@ -3,5 +3,5 @@
         <item name="android:windowBackground">@color/surface</item>
         <item name="android:fontFamily">sans</item>
     </style>
-    <color name="surface">#FFFFFF</color>
+    <color name="surface">#FAF9F5</color>
 </resources>

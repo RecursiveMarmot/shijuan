@@ -30,6 +30,7 @@ data class Note(
     val quote: String,
     val thought: String,
     val bookmark: Boolean,
+    @ColumnInfo(defaultValue = "''") val citations: String = "",
     @ColumnInfo(defaultValue = "''") val regions: String = "",
     val date: Long = System.currentTimeMillis()
 )
@@ -59,7 +60,12 @@ interface Catalog {
     @Delete suspend fun remove(note: Note)
 }
 
-@Database(entities = [Book::class, Note::class], version = 2, autoMigrations = [AutoMigration(from = 1, to = 2)])
+@Database(entities = [Book::class, Note::class], version = 4, autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)])
 abstract class Library : RoomDatabase() {
     abstract fun catalog(): Catalog
+}
+
+// Leave retired data untouched on upgrades. New installs create only Book and Note.
+val preserveReaderData = object : androidx.room.migration.Migration(3,4) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) = Unit
 }
