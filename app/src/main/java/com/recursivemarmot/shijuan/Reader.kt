@@ -38,6 +38,21 @@ fun Reader(vm: LibraryModel, book: Book, notes: List<Note>, night: Boolean, opti
     val isPdf = book.type == "PDF"
     val reading = isPdf && options[intPreferencesKey("reflow:"+book.id)] == 1
     val original = isPdf && !reading
+    val plain=options[intPreferencesKey("plain:"+book.id)]==1
+    val repeated by produceState<Set<String>?>(null,book.id,reading) {
+        if(reading) value=pageEdges(file,book.total)
+    }
+    var indexRows by remember(book.id) { mutableStateOf(emptyList<Chapter>()) }
+    var indexing by remember { mutableStateOf(false) }
+    var indexReady by remember { mutableStateOf(false) }
+    LaunchedEffect(indexing) {
+        if(indexing) try {
+            chapters(file,book) { indexRows=it }
+            indexReady=true
+        } catch(e:CancellationException) { throw e }
+        catch(_:Exception) { vm.messages.tryEmit("无法生成目录，请使用页码跳转") }
+        finally { indexing=false }
+    }
     var converting by rememberSaveable(book.id) { mutableStateOf(vm.convertOnOpen == book.id) }
     LaunchedEffect(book.id) { vm.convertOnOpen = null }
     var progress by remember(book.id) { mutableStateOf("") }
@@ -93,6 +108,13 @@ fun Reader(vm: LibraryModel, book: Book, notes: List<Note>, night: Boolean, opti
             }
         }
     }
+    var brightness by rememberSaveable { mutableStateOf<Float?>(null) }
+    val volume = options[intPreferencesKey("volumeTurn")] == 1
+    val light = options[intPreferencesKey("swipeLight")] == 1
+    val motion = (options[intPreferencesKey("motion")] ?: 0).coerceIn(0,if(reading) 2 else 1)
+    var marker by remember { mutableIntStateOf(0) }
+    var quoteStart by remember { mutableIntStateOf(-1) }
+    var touchY by remember { mutableFloatStateOf(.45f) }
     val trim = options[intPreferencesKey("trimPdf")] != 0
     val modeKey = if (original) "pdfScroll" else if (reading) "readingScroll" else "scroll"
     val scroll = continuousReading(options[intPreferencesKey(modeKey)])
@@ -149,7 +171,7 @@ fun Reader(vm: LibraryModel, book: Book, notes: List<Note>, night: Boolean, opti
                 if (isPdf) TextButton({
                     if (select || selected.isNotEmpty()) clearSelection() else { switchMode(!reading); show=false }
                 }) {
-                    Text(if (select || selected.isNotEmpty()) "完成" else if (reading) "普通模式" else "阅读模式")
+                    Text(if (select || selected.isNotEmpty()) "完成" else if (reading) "原版" else "重排")
                 }
                 action(if (night) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,"切换日夜") {
                     vm.set("theme", if (night) 1 else 2)
@@ -181,7 +203,7 @@ fun Reader(vm: LibraryModel, book: Book, notes: List<Note>, night: Boolean, opti
                         anchor = offset
                         page = dest
                         selected = ""
-                    } else if (scroll) list.scrollToItem(dest) else pager.scrollToPage(dest)
+                    } else if (scroll) list.scrollToItem(dest) else if (motion==0 && kotlin.math.abs(dest-page)==1) pager.animateScrollToPage(dest) else pager.scrollToPage(dest)
                 }
             }
             fun seek(target: Int) {
@@ -214,6 +236,8 @@ fun Reader(vm: LibraryModel, book: Book, notes: List<Note>, night: Boolean, opti
                     }
                 }
             }
+            ReadingDeviceControls(volume && !scroll && !settings && !assistant && !navigating &&
+                editor==null && !select && selected.isEmpty(),brightness) { turn(it) }
             LaunchedEffect(scroll) {
                 if (pagedText) return@LaunchedEffect
                 snapshotFlow {
@@ -237,6 +261,7 @@ fun Reader(vm: LibraryModel, book: Book, notes: List<Note>, night: Boolean, opti
                 }
                     .collect { page = it }
             }
+            var figureDown by remember { mutableStateOf(false) }
             @Composable fun content(i: Int) {
                 if (original) PdfPage(file,i,night && darken, !scroll, trim, { direction ->
                     tap(direction)
@@ -250,47 +275,60 @@ fun Reader(vm: LibraryModel, book: Book, notes: List<Note>, night: Boolean, opti
                     }) {
                     if (i == page) zoom = it
                 } else {
-                    val text = if (reading) {
-                        val converted by produceState<String?>(null,file,i) {
-                            value = try { reflow(PdfReading.page(file,i)) }
-                            catch (e: CancellationException) { throw e }
-                            catch (_: Exception) { "" }
+                    val doc=if(reading) {
+                        val converted by produceState<Rebuilt?>(null,file,i,plain,repeated) {
+                            val headers=repeated ?: return@produceState
+                            value = try { rebuild(file,i,headers,plain) }
+                            catch(e:CancellationException){ throw e }
+                            catch(_:Exception){ Rebuilt("") }
                         }
-                        if (converted.isNullOrBlank()) {
-                            Column(Modifier.fillMaxWidth().heightIn(min = if (scroll && converted == null) 480.dp else 0.dp).padding(24.dp),horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(if (converted == null) "正在本地识别第 ${i+1} 页…" else "本页未识别到文字",color=ink)
+                        if(converted?.text.isNullOrBlank()) {
+                            Column(Modifier.fillMaxWidth().heightIn(min=if(scroll && converted==null) 480.dp else 0.dp)
+                                .padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+                                Text(if(converted==null) "正在处理第 "+(i+1)+" 页…" else "未识别到可重排文字",color=ink)
                                 TextButton({ switchMode(false) }) { Text("查看原页") }
                             }
                             return
                         }
-                        converted.orEmpty()
-                    } else pages?.getOrNull(i) ?: return
+                        converted!!
+                    } else Rebuilt(pages?.getOrNull(i) ?: return)
+                    val text=doc.text
                     val annotated = remember(text,notes,i,reading,size) {
                         buildAnnotatedString {
                             append(if (reading) styledReading(text,size) else AnnotatedString(text))
                             notes.filter { it.page == i && it.quote.isNotBlank() }.forEach { n ->
-                                val start = text.indexOf(n.quote)
-                                if (start >= 0) addStyle(SpanStyle(background = Color(0x55d49a24)), start, start+n.quote.length)
+                                val start = markIndex(text,n.quote,n.startOffset)
+                                if (start >= 0) addStyle(markerStyle(n.marker), start, start+n.quote.length)
                             }
                         }
                     }
                     val style = TextStyle(color = ink, fontSize = size.sp,
                         lineHeight = (size*leading).sp, fontFamily = readingFont(fontIndex))
-                    @Composable fun readable(value: AnnotatedString, modifier: Modifier) {
+                    @Composable fun readable(value: AnnotatedString, modifier: Modifier, base:Int=0) {
                         var field by remember(value.text,resetSelection) { mutableStateOf(TextFieldValue(value.text)) }
+                        CompositionLocalProvider(androidx.compose.ui.platform.LocalTextToolbar provides ReaderToolbar) {
                         BasicTextField(
                             value = field.copy(annotatedString = value),
                             onValueChange = {
                                 field = it
                                 if (!it.selection.collapsed) {
+                                    quoteStart = base + it.selection.min
                                     selected = it.text.substring(it.selection.min, it.selection.max)
                                     show = true
                                     selectedPage=i
-                                    if (i != page) jump(i)
+                                    if (i != page && !scroll) jump(i)
                                 } else if (page == i) selected = ""
                             }, readOnly = true, textStyle = style, modifier = modifier)
+                        }
                     }
-                    if (!pagedText) readable(annotated,Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 10.dp))
+                    if (!pagedText) Column {
+                        for (piece in contentPieces(text)) {
+                            val graphic=doc.figures[piece.start]
+                            if(graphic!=null) FigureView(file,i,graphic,false) { figureDown=true }
+                            else readable(annotated.subSequence(piece.start,piece.end),
+                                Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=10.dp),piece.start)
+                        }
+                    }
                     else {
                         val measurer = rememberTextMeasurer()
                         val turnNow by rememberUpdatedState<(Int) -> Unit> { turn(it) }
@@ -305,8 +343,28 @@ fun Reader(vm: LibraryModel, book: Book, notes: List<Note>, night: Boolean, opti
                         }.padding(horizontal=gutter,vertical=10.dp)) {
                             val w = constraints.maxWidth
                             val h = constraints.maxHeight
-                            val parts = remember(measurer,annotated,style,w,h) {
-                                measureSheets(measurer,annotated,style,w,h-4)
+                            val overhead=with(androidx.compose.ui.platform.LocalDensity.current) { 70.dp.roundToPx() }
+                            val parts = remember(measurer,annotated,style,w,h,doc.figures,overhead) {
+                                val pieces=contentPieces(text).flatMap { chunk ->
+                                    if(chunk.start in doc.figures) listOf(chunk) else
+                                        measureSheets(measurer,annotated.subSequence(chunk.start,chunk.end),style,w,h-4)
+                                            .map { Sheet(it.start+chunk.start,it.end+chunk.start) }
+                                }
+                                val packed=mutableListOf<Sheet>()
+                                for(piece in pieces) {
+                                    val image=doc.figures[piece.start]
+                                    val before=packed.lastOrNull()
+                                    if (image!=null && before!=null && before.illustration==null && before.start !in doc.figures) {
+                                        val textHeight=measurer.measure(annotated.subSequence(before.start,before.end),
+                                            style,constraints=Constraints(maxWidth=w.coerceAtLeast(1))).size.height
+                                        if(textHeight+w*image.ratio*(image.bottom-image.top)+overhead<h) {
+                                            packed[packed.lastIndex]=before.copy(illustration=piece.start)
+                                            continue
+                                        }
+                                    }
+                                    packed+=piece
+                                }
+                                packed.toList()
                             }
                             val part = parts.lastOrNull { it.start <= anchor } ?: parts.first()
                             LaunchedEffect(parts,part,i) {
@@ -314,8 +372,21 @@ fun Reader(vm: LibraryModel, book: Book, notes: List<Note>, night: Boolean, opti
                                 if (anchor == Int.MAX_VALUE) anchor = part.start
                                 vm.saveSheet(book.id,i,part.start)
                             }
-                            key(i,part.start) {
-                                readable(annotated.subSequence(part.start,part.end),Modifier.fillMaxWidth())
+                            val graphic=doc.figures[part.start]
+                            if(graphic!=null) FigureView(file,i,graphic,true) { figureDown=true }
+                            else key(i,part.start) {
+                                val entrance = remember { androidx.compose.animation.core.Animatable(if(motion==1) 1f else 0f) }
+                                LaunchedEffect(Unit) { entrance.animateTo(1f,androidx.compose.animation.core.tween(165)) }
+                                Column {
+                                readable(annotated.subSequence(part.start,part.end),Modifier.fillMaxWidth().graphicsLayer {
+                                    alpha=entrance.value
+                                    if(motion==0) translationX=(1-entrance.value)*this.size.width*.12f
+                                },part.start)
+                                part.illustration?.let { id ->
+                                    Spacer(Modifier.height(10.dp))
+                                    FigureView(file,i,doc.figures.getValue(id),false) { figureDown=true }
+                                }
+                                }
                             }
                         }
                     }
@@ -323,8 +394,12 @@ fun Reader(vm: LibraryModel, book: Book, notes: List<Note>, night: Boolean, opti
             }
             val onTextTap by rememberUpdatedState<(Int) -> Unit> { tap(it) }
             @Composable fun body() {
-                Box(Modifier.fillMaxSize().then(if (reading) Modifier.pointerInput(scroll) {
-                    observeReadingTaps { onTextTap(it) }
+                Box(Modifier.fillMaxSize().lightGesture(light && !zoom && !scroll,brightness) { brightness=it }
+                    .pointerInput(Unit) { awaitEachGesture {
+                        touchY=awaitFirstDown(false,PointerEventPass.Initial).position.y/this.size.height
+                        figureDown=false
+                    } }.then(if (reading) Modifier.pointerInput(scroll) {
+                    observeReadingTaps { if(!figureDown) onTextTap(it) }
                 } else Modifier)) {
                     when {
                         error -> Text("读取失败，请重新导入文档",Modifier.align(Alignment.Center))
@@ -347,7 +422,8 @@ fun Reader(vm: LibraryModel, book: Book, notes: List<Note>, night: Boolean, opti
             if (assistant) Assistant(vm,book,page,if(original) selection.joinToString("") { it.text } else selected,
                 selection.filter { it.w>0 }.joinToString(";") { it.box() },
                 navigate={ ref -> assistant=false; seek(ref.page) },close={ assistant=false })
-            if (navigating) PageNavigator(page,book.total,notes,previousPage,{ navigating=false; editor=it },{
+            LaunchedEffect(navigating) { if(navigating && !indexReady) indexing=true }
+            if (navigating) PageNavigator(page,book.total,notes,previousPage,indexRows,indexing,indexReady,{if(!indexReady) indexing=true},{ navigating=false; editor=it },{
                 navigating=false
                 if (isPdf) show=false
                 jump(previousPage,previousOffset)
@@ -357,6 +433,7 @@ fun Reader(vm: LibraryModel, book: Book, notes: List<Note>, night: Boolean, opti
                 clearSelection()
                 seek(it)
             }
+            var drag by remember { mutableFloatStateOf(-1f) }
             @Composable fun controls() {
                 Column(Modifier.fillMaxWidth().background(colors.surface,androidx.compose.foundation.shape.RoundedCornerShape(topStart=22.dp,topEnd=22.dp)).pointerInput(Unit) {}) {
                     if (show) {
@@ -367,18 +444,19 @@ fun Reader(vm: LibraryModel, book: Book, notes: List<Note>, night: Boolean, opti
                         val quote = if (original) selection.joinToString("") { it.text } else selected
                         if (quote.isNotEmpty()) {
                             val clip = androidx.compose.ui.platform.LocalClipboardManager.current
-                            val note = Note(book=book.id,title=book.title,page=page,quote=quote,thought="",bookmark=false,
+                            val note = Note(marker=marker,startOffset=if(original) -1 else quoteStart,book=book.id,title=book.title,page=if(original) page else selectedPage,quote=quote,thought="",bookmark=false,
                                 regions=selection.filter { it.w > 0 }.joinToString(";") { it.box() })
+                            MarkColors(marker) { marker=it }
                             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                                 verticalAlignment = Alignment.CenterVertically) {
-                                TextButton({ clip.setText(AnnotatedString(quote)); clearSelection() }) { Text("复制") }
-                                TextButton({ vm.save(note); clearSelection() }) { Text("高亮") }
+                                TextButton({ clip.setText(AnnotatedString(quote)); clearSelection(); if(isPdf) show=false }) { Text("复制") }
+                                TextButton({ vm.save(note); clearSelection(); if(isPdf) show=false }) { Text("高亮") }
                                 TextButton({ editor=note; clearSelection() }) { Text("批注") }
-                                TextButton({ assistant=true }) { Text("AI 助手") }
+                                TextButton({ assistant=true }) { Text("翻译 / AI") }
                                 TextButton({ clearSelection() }) { Text("取消") }
                             }
                         } else {
-                            var drag by remember { mutableFloatStateOf(-1f) }
+
                             Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically) {
                                 action(Icons.Outlined.ChevronLeft,"上一页") { turn(-1) }
                                 if (book.total>1) Slider(value=if(drag>=0) drag else page.toFloat(),
@@ -397,7 +475,7 @@ fun Reader(vm: LibraryModel, book: Book, notes: List<Note>, night: Boolean, opti
                             }
                             HorizontalDivider(Modifier.padding(horizontal=18.dp),color=colors.outlineVariant)
                             Row(Modifier.fillMaxWidth().padding(vertical=3.dp),horizontalArrangement=Arrangement.SpaceEvenly) {
-                                Tool(Icons.Outlined.List,"跳页") { navigating=true }
+                                Tool(Icons.Outlined.List,"目录") { navigating=true }
                                 Tool(Icons.Outlined.TextFields,"主题") { settings=true }
                                 Tool(Icons.Outlined.Edit,"笔记") {
                                     editor=Note(book=book.id,title=book.title,page=page,quote="",thought="",bookmark=false)
@@ -414,8 +492,20 @@ fun Reader(vm: LibraryModel, book: Book, notes: List<Note>, night: Boolean, opti
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 body()
                 if (isPdf && show) {
-                    header()
-                    Box(Modifier.align(Alignment.BottomCenter)) { controls() }
+                    if (drag>=0) Column(Modifier.align(Alignment.Center),horizontalAlignment=Alignment.CenterHorizontally) {
+                        PagePreview(file,drag.toInt(),book.total)
+                        indexRows.lastOrNull { it.page<=drag.toInt() }?.let {
+                            Text(it.title,Modifier.background(colors.surface).padding(8.dp),maxLines=1)
+                        }
+                    }
+                    if (select || selected.isNotEmpty()) {
+                        Surface(modifier=Modifier.align(if(touchY>.50f) Alignment.TopCenter else Alignment.BottomCenter)
+                            .padding(horizontal=12.dp,vertical=20.dp).widthIn(max=420.dp),
+                            shape=androidx.compose.foundation.shape.RoundedCornerShape(20.dp),shadowElevation=9.dp) { controls() }
+                    } else {
+                        header()
+                        Box(Modifier.align(Alignment.BottomCenter)) { controls() }
+                    }
                 }
             }
             if (!isPdf) controls()
@@ -432,6 +522,14 @@ fun Reader(vm: LibraryModel, book: Book, notes: List<Note>, night: Boolean, opti
             if (more) {
                 BackHandler { more=false }
                 TextButton({ more=false }) { Text("‹  返回主题与排版") }
+                if(!scroll) {
+                    Text("翻页效果")
+                    Segment(if(reading) listOf("平移","即时","淡入") else listOf("平移","即时"),motion) { vm.set("motion",it) }
+                    Group {
+                        ToggleRow("音量键翻页",volume) { vm.set("volumeTurn",if(it) 1 else 0) }
+                        ToggleRow("左边缘滑动调亮度",light) { vm.set("swipeLight",if(it) 1 else 0) }
+                    }
+                }
                 if (!rich) {
                     Text("翻页方式")
                     Segment(listOf(if(original) "单页全屏" else "左右分页","上下滚动"),if(scroll) 1 else 0) {
@@ -453,8 +551,14 @@ fun Reader(vm: LibraryModel, book: Book, notes: List<Note>, night: Boolean, opti
                     }
                 }
             } else {
-                if(isPdf) Segment(listOf("普通模式","阅读模式"),if(reading) 1 else 0) {
-                    if((it==1)!=reading) switchMode(it==1)
+                if(isPdf) Segment(listOf("原版","图文重排","纯文字"),if(!reading) 0 else if(plain) 2 else 1) {
+                    if(it!=0) vm.set("plain:"+book.id,if(it==2) 1 else 0)
+                    if((it!=0)!=reading) switchMode(it!=0)
+                }
+                if(!rich) Row(verticalAlignment=Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.BrightnessLow,"亮度")
+                    Slider(brightness ?: .5f,{brightness=it},Modifier.weight(1f),valueRange=.04f..1f)
+                    TextButton({brightness=null}) { Text(if(brightness==null) "跟随系统" else "还原") }
                 }
                 if(!rich) Group {
                     Entry(Icons.Outlined.Swipe,if(isPdf) "翻页与文档" else "翻页方式",
@@ -536,7 +640,7 @@ fun PdfPage(file: File, index: Int, dim: Boolean, single: Boolean, trim: Boolean
         }
         return
     }
-    val saved = remember(notes) { notes.flatMap { boxes(it.regions) } }
+    val saved = remember(notes) { notes.map { it.marker to boxes(it.regions) } }
     var chars by remember(file,index) { mutableStateOf<List<Glyph>?>(null) }
     var unavailable by remember { mutableStateOf(false) }
     var anchor by remember { mutableStateOf<Offset?>(null) }
@@ -600,9 +704,33 @@ fun PdfPage(file: File, index: Int, dim: Boolean, single: Boolean, trim: Boolean
             translationY = offset.y.coerceIn(-y,y)
             }) {
             Image(bitmap, "第 " + (index+1) + " 页",Modifier.fillMaxSize().alpha(if(dim) .52f else 1f))
+            val currentSelection by rememberUpdatedState(selection)
             Canvas(Modifier.fillMaxSize().pointerInput(file,index) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    val handles=currentSelection.filter { it.w>0 }
+                    val available=chars
+                    if(handles.isNotEmpty() && available!=null) {
+                        val start=handles.first()
+                        val end=handles.last()
+                        val a=Offset(start.x*size.width,start.y*size.height)
+                        val b=Offset((end.x+end.w)*size.width,(end.y+end.h)*size.height)
+                        val left=(down.position-a).getDistance()
+                        val right=(down.position-b).getDistance()
+                        if(minOf(left,right)<28.dp.toPx()) {
+                            val fixed=available.indexOf(if(left<right) end else start)
+                            if(fixed>=0) {
+                                down.consume()
+                                drag(down.id) { event ->
+                                    event.consume()
+                                    val moving=nearest(available,event.position.x/size.width,event.position.y/size.height)
+                                    changeNow(available.subList(minOf(fixed,moving),maxOf(fixed,moving)+1).toList())
+                                }
+                                currentEvent.changes.forEach { it.consume() }
+                                return@awaitEachGesture
+                            }
+                        }
+                    }
                     val held = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
                     fun normalized(p: Offset) = Offset(p.x/size.width,p.y/size.height)
                     pressing = true
@@ -621,7 +749,13 @@ fun PdfPage(file: File, index: Int, dim: Boolean, single: Boolean, trim: Boolean
                     if (g.w > 0) drawRect(c,Offset(g.x*size.width,g.y*size.height),
                         androidx.compose.ui.geometry.Size(g.w*size.width,g.h*size.height))
                 }
-                saved.forEach { paint(it,Color(0x80ffca28)) }
+                saved.forEach { (id,glyphs) -> glyphs.forEach { g ->
+                    if(id==4) drawLine(penColor(id),Offset(g.x*size.width,(g.y+g.h)*size.height),
+                        Offset((g.x+g.w)*size.width,(g.y+g.h)*size.height),1.dp.toPx())
+                    else paint(g,penColor(id).copy(alpha=.48f))
+                } }
+                selection.firstOrNull()?.let { drawCircle(Color(0xff993351),5.dp.toPx(),Offset(it.x*size.width,it.y*size.height)) }
+                selection.lastOrNull()?.let { drawCircle(Color(0xff993351),5.dp.toPx(),Offset((it.x+it.w)*size.width,(it.y+it.h)*size.height)) }
                 (preview.ifEmpty { selection }).forEach { paint(it,Color(0x662486ff)) }
             }
         }

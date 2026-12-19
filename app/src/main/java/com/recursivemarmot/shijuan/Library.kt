@@ -32,6 +32,8 @@ data class Note(
     val bookmark: Boolean,
     @ColumnInfo(defaultValue = "''") val citations: String = "",
     @ColumnInfo(defaultValue = "''") val regions: String = "",
+    @ColumnInfo(defaultValue = "0") val marker: Int = 0,
+    @ColumnInfo(defaultValue = "-1") val startOffset: Int = -1,
     val date: Long = System.currentTimeMillis()
 )
 
@@ -60,7 +62,7 @@ interface Catalog {
     @Delete suspend fun remove(note: Note)
 }
 
-@Database(entities = [Book::class, Note::class], version = 4, autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)])
+@Database(entities = [Book::class, Note::class], version = 5, autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 4, to = 5)])
 abstract class Library : RoomDatabase() {
     abstract fun catalog(): Catalog
 }

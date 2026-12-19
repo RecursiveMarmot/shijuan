@@ -2,6 +2,8 @@ package com.recursivemarmot.shijuan
 
 import android.content.Intent
 import android.net.Uri
+import kotlinx.coroutines.launch
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -38,7 +40,11 @@ fun Discover(vm:LibraryModel) {
     val direct="://" in query
     val formats=listOf("全部格式","PDF","EPUB")
     val languages=listOf("不限语言","中文","英文")
+    val history=prefs[stringPreferencesKey("recentSearch")].orEmpty().lines().filter { it.isNotBlank() }
     fun submit() {
+        val query=x.query
+        val direct="://" in query
+        if(!direct) vm.searchHistory(query)
         keyboard?.hide()
         if(x.smart && !direct && !isIsbn(query) && query.isNotBlank()) consent=true else x.prepare()
     }
@@ -55,7 +61,7 @@ fun Discover(vm:LibraryModel) {
     val visible=if(direct) base else filtered(base,free).filter {
         (format==0 || it.format==formats[format]) && matchesLanguage(it,language)
     }
-    val groups=visible.groupBy { canonical(it.title).ifEmpty { it.url } }.values.toList()
+    val groups=groupWorks(visible,x.terms,x.plan)
     val local=if(x.terms.isEmpty()) emptyList() else books.filter { book ->
         x.terms.any { canonical(it).isNotBlank() && canonical(it) in canonical(book.title) }
     }
@@ -65,6 +71,7 @@ fun Discover(vm:LibraryModel) {
     heading("搜索") {
         if(x.busy) TextButton(x::stop) { Text("停止") }
         else if(query.isNotBlank()) TextButton({ x.clear(); x.query=""; x.category=0; focus.clearFocus() }) { Text("取消") }
+        if(!direct && !x.busy) IsbnReader(vm) { x.clear(); x.query=it; x.category=0; submit() }
         if(!direct) action(Icons.Outlined.Tune,"筛选书源、语言与格式") { filters=true }
     }
     field(query,if(x.smart) "描述书名、作者或想读的主题" else "书名、作者、ISBN 或文件链接",
@@ -125,7 +132,21 @@ fun Discover(vm:LibraryModel) {
     if(x.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     key(x.terms,x.category,language,format,free) {
         LazyColumn(contentPadding=PaddingValues(horizontal=20.dp,vertical=8.dp)) {
+            if(query.isNotBlank() && x.status.isEmpty() && !x.busy && x.draft==null) {
+                items(suggestions(query,history,books.map {it.title})) { q ->
+                    Entry(Icons.Outlined.Search,q) { x.clear(); x.query=q; submit() }
+                }
+            }
             if(query.isBlank() && base.isEmpty()) item {
+                if(history.isNotEmpty()) {
+                    Row(verticalAlignment=Alignment.CenterVertically) {
+                        Text("最近搜索",Modifier.weight(1f),fontWeight=FontWeight.Bold)
+                        TextButton({ vm.searchHistory(null) }) { Text("清空") }
+                    }
+                    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        history.forEach { q -> AssistChip({ x.clear(); x.query=q; submit() },{Text(q.take(32))}) }
+                    }
+                }
                 Text("浏览分类",Modifier.padding(vertical=12.dp),fontWeight=FontWeight.Bold,fontSize=22.sp)
                 val names=listOf("中文书籍","文学原著","投资论文","全球经济报告")
                 val ids=listOf(6,7,3,4)
@@ -154,7 +175,7 @@ fun Discover(vm:LibraryModel) {
                 Text(if(x.smart) "试着这样问" else "推荐搜索",Modifier.padding(vertical=16.dp),
                     fontSize=21.sp,fontWeight=FontWeight.Bold)
                 val examples=if(x.smart) listOf("格雷厄姆讲价值投资的中文书","简·奥斯汀的英文原著") else
-                    listOf("聪明的投资者","Pride and Prejudice","红楼梦")
+                    listOf("证券分析","Pride and Prejudice","聪明的投资者","红楼梦")
                 Group {
                     examples.forEach { q ->
                         Entry(Icons.Outlined.Search,q) { x.clear();x.query=q;submit() }
@@ -168,16 +189,6 @@ fun Discover(vm:LibraryModel) {
             if (local.isNotEmpty()) items(local) { book ->
                 TextButton({vm.open(book)}) { Text("已在书架  ·  "+book.title+"  →") }
             }
-            if(x.failed.isNotEmpty()) item {
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    x.failed.forEach { id -> TextButton({ x.load(id,true) },enabled=!x.busy) { Text("重试 "+providers[id]) } }
-                }
-            }
-            if (!direct && !free && query.isNotBlank() && x.category in listOf(0,6,7)) item {
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    domesticLinks(query.trim()).forEach { (name,url) -> TextButton({open(url)}) { Text("$name ↗") } }
-                }
-            }
             if(!x.busy && groups.isEmpty() && x.status.isNotEmpty() && !direct) item {
                 Text(if(free || format+language>0) "没有符合筛选条件的结果，可放宽条件。" else "未找到结果，试试原名或作者。",Modifier.padding(vertical=16.dp))
             }
@@ -185,13 +196,23 @@ fun Discover(vm:LibraryModel) {
                 val h=group.first()
                 Surface(onClick={details=group},modifier=Modifier.fillMaxWidth().padding(vertical=6.dp),shape=RoundedCornerShape(18.dp)) {
                     Column(Modifier.padding(16.dp)) {
-                    val related=h.info.startsWith("相关资料") || (x.terms.isNotEmpty() && relevance(h,x.terms,x.plan)<60)
-                    Text(if(related) "相关资料 · 请核对书名" else if(group.size>1) "同名资源 · "+group.size+" 条"
-                        else h.format ?: "书目与阅读入口",color=colors.primary,fontSize=12.sp)
+                    val related=isDerivative(h,x.terms) || (x.terms.isNotEmpty() && relevance(h,x.terms,x.plan)<60)
+                    Text(if(related) "相关资料 · 请核对书名" else if(group.size>1) "同书候选 · "+group.size+" 条 · "+access(h)
+                        else access(h),color=colors.primary,fontSize=12.sp)
                     Text(h.title,Modifier.padding(vertical=5.dp),fontFamily=FontFamily.Serif,fontSize=20.sp,
                         maxLines=3,overflow=TextOverflow.Ellipsis)
                     Text(h.info, color=colors.onSurfaceVariant,fontSize=13.sp,maxLines=3,overflow=TextOverflow.Ellipsis)
                     }
+                }
+            }
+            if(x.failed.isNotEmpty()) item {
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    x.failed.forEach { id -> TextButton({ x.load(id,true) },enabled=!x.busy) { Text(providers[id]+" · "+x.failures[id].orEmpty()+" 重试") } }
+                }
+            }
+            if (!direct && !free && query.isNotBlank() && x.category in listOf(0,6,7)) item {
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    domesticLinks(query.trim()).forEach { (name,url) -> TextButton({open(url)}) { Text("$name ↗") } }
                 }
             }
             if(x.more.isNotEmpty()) item {
@@ -230,7 +251,18 @@ fun Discover(vm:LibraryModel) {
                 if(group.size>1) Text("同名条目可能来自不同版次，请核对作者和来源。")
                 group.forEach { h ->
                     HorizontalDivider(color=colors.outlineVariant)
-                    Text(h.info,Modifier.padding(top=12.dp))
+                    Text(h.title,Modifier.padding(top=12.dp),fontWeight=FontWeight.Bold)
+                    Text(h.info)
+                    Text(access(h),color=colors.primary,fontSize=13.sp)
+                    if(h.author.isNotBlank()) TextButton({
+                        details=null; x.clear(); x.query=h.author; x.category=0; submit()
+                    }) { Text("搜索作者 · "+h.author) }
+                    var check by remember(h.url) { mutableStateOf("") }
+                    val scope=rememberCoroutineScope()
+                    TextButton({
+                        check="核验中…"
+                        scope.launch { check=try { verifyResource(h) } catch (_:IllegalArgumentException) { "仅支持 HTTPS 链接" } }
+                    },enabled=check!="核验中…") { Text(check.ifEmpty { "验证链接" }) }
                     Text(Uri.parse(h.url).host.orEmpty(),color=colors.onSurfaceVariant,fontSize=13.sp)
                     TextButton({if(h.format==null) open(h.url) else {details=null;download=h}}) {
                         Text(when(h.format){ null->"查看来源 ↗"; "下载"->"下载文件";else->"下载 "+h.format })

@@ -2,7 +2,7 @@
 
 Margin 是一款面向个人书库的 Android 阅读器，适合读财经著作、投资报告和中英文文学。你可以把手机里的文档导入书架，也可以搜索公开资源，下载后离线阅读。读到值得留下的段落时，可以摘录、写笔记，再从笔记跳回原文。
 
-**当前版本 1.1.0** · Android 8.0（API 26）及以上 · 无需 Margin 账号或自建服务器
+**当前版本 1.4.0** · Android 8.0（API 26）及以上 · 无需 Margin 账号或自建服务器
 
 ## 开始阅读
 
@@ -81,6 +81,18 @@ cd shijuan
 | Gradle 启动脚本 | `D:\applicationData\Shijuan\Gradle\gradle-8.9\bin\gradle.bat` |
 | 依赖缓存 | `D:\applicationData\Shijuan\Gradle\cache` |
 | 调试包 | `D:\applicationData\Shijuan\output\app\outputs\apk\debug\app-debug.apk` |
+
+### 在 Windows 上运行 Android 模拟器
+
+使用上面的 D 盘配置、JDK 17 和 Windows 虚拟化加速。首次配置需要在 SDK Manager 安装 Android Emulator 和 Android 14 的 AOSP x86_64 镜像（包名为 `system-images;android-34;default;x86_64`）。
+
+| 操作 | 命令 |
+| --- | --- |
+| 编译并打开当前代码 | `.\run-margin.cmd` |
+| 不编译，直接打开上次的调试包 | `.\run-margin.cmd -NoBuild` |
+| 编译后自动点击搜索并查找 Pride and Prejudice | `.\demo-search.cmd` |
+
+第一次运行会在 D 盘创建独立的 Margin_API_34 虚拟设备。再次运行时会保留设备中的应用数据并重启应用。搜索演示使用真实网络和公开书源，运行时请等待模拟点击完成。关闭模拟器窗口即可退出。脚本只向该虚拟设备安装调试包，不会更新手机上的软件。
 
 ## 个人安装包
 

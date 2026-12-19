@@ -13,8 +13,8 @@ android {
         applicationId = "com.recursivemarmot.shijuan"
         minSdk = 26
         targetSdk = 35
-        versionCode = 18
-        versionName = "1.1.0"
+        versionCode = 21
+        versionName = "1.4.0"
     }
     buildTypes.named("release") {
         isDebuggable = false
@@ -35,6 +35,7 @@ ksp {
     arg("room.incremental", "true")
 }
 dependencies {
+    implementation("com.google.mlkit:barcode-scanning:17.3.0")
     implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     implementation("org.jsoup:jsoup:1.18.3")

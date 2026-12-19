@@ -17,6 +17,7 @@ object PdfReading {
         TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
     }
     private fun folder(file: File) = File(file.parentFile, "reading-v1-" + file.name)
+    fun hasPage(file:File,index:Int)=File(folder(file),"$index.gz").isFile
     suspend fun clear(file: File) = lock.withLock { folder(file).deleteRecursively() }
 
     suspend fun page(file: File, index: Int): List<Glyph> = withContext(Dispatchers.IO) {
@@ -130,16 +131,19 @@ internal fun reflow(glyphs: List<Glyph>): String {
             if (i > 0) {
                 val prev = rows[i-1]
                 val hasLayout = step > 0 && right-left > .15f
-                val indented = r.first.x-left > .025f && r.first.x-prev.first.x > .018f
-                val separated = r.first.y-prev.first.y > step*1.4f
-                val short = right-prev.right > (right-left)*.16f
+                val indented = r.first.x-left > .018f && r.first.x-prev.first.x > .014f
+                val separated = r.first.y-prev.first.y > minOf(step*1.4f,typical.coerceAtLeast(.01f)*1.95f)
+                val short = right-prev.right > (right-left)*.16f && prev.right>.53f
+                val footnote = r.first.y>.62f && r.first.h<typical*.86f &&
+                    (r.text.first().isDigit() || r.text.first() in "*①②③④⑤⑥⑦⑧⑨")
                 when {
-                    r.blankBefore || title(prev) || title(r) || r.text.all { it.isDigit() } ||
+                    footnote || r.blankBefore || (r.first.y<prev.first.y-.08f) || title(prev) || title(r) || r.text.all { it.isDigit() } ||
                         (hasLayout && (indented || separated || short)) ||
                         (!hasLayout && (prev.text.length < 12 || prev.text.last() in "。！？：.!?”」")) ->
                         append("\n\n")
                     prev.text.last() == '-' && r.text.first() in 'a'..'z' -> deleteCharAt(length-1)
-                    prev.text.last() < '\u0100' && r.text.first() < '\u0100' -> append(' ')
+                    prev.text.last() in "。！？" && r.first.x>left+.01f -> append("\n\n")
+                    prev.text.last() < '\u0100'  && r.text.first() < '\u0100' -> append(' ')
                 }
             }
             append(r.text)

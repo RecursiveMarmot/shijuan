@@ -16,7 +16,7 @@ internal fun styledReading(text:String, size:Int): AnnotatedString = buildAnnota
 }
 
 // All offsets refer to the reflowed text of one original PDF page.
-internal data class Sheet(val start:Int, val end:Int)
+internal data class Sheet(val start:Int, val end:Int, val illustration:Int?=null)
 
 internal fun splitLines(text:String, starts:List<Int>, tops:List<Float>, bottoms:List<Float>,
                         height:Int): List<Sheet> {
@@ -50,4 +50,24 @@ internal fun measureSheets(measurer: TextMeasurer, text: AnnotatedString, style:
     return splitLines(text.text,List(count) { layout.getLineStart(it) },
         List(count) { layout.getLineTop(it) }, List(count) { layout.getLineBottom(it) },height)
         .ifEmpty { listOf(Sheet(0,text.length)) }
+}
+
+internal fun contentPieces(text:String):List<Sheet> {
+    val result=mutableListOf<Sheet>()
+    var start=0
+    fun add(end:Int) {
+        var last=end
+        while(start<last && text[start]=='\n') start++
+        while(last>start && text[last-1]=='\n') last--
+        if(start<last) result+=Sheet(start,last)
+    }
+    text.forEachIndexed { i,c ->
+        if(c=='\uFFFC') {
+            add(i)
+            result+=Sheet(i,i+1)
+            start=i+1
+        }
+    }
+    add(text.length)
+    return result.ifEmpty { listOf(Sheet(0,text.length)) }
 }

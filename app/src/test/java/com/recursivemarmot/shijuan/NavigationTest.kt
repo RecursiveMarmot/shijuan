@@ -16,4 +16,9 @@ class NavigationTest {
         assertEquals(342,destination("343",343))
         listOf("0","-1","344","","999999999999").forEach { assertNull(destination(it,343)) }
     }
+    @Test fun repeatedWords() {
+        assertEquals(4,markIndex("abc abc","abc",4))
+        assertEquals(0,markIndex("abc abc","abc",42))
+        assertEquals(-1,markIndex("abc","xyz",0))
+    }
 }

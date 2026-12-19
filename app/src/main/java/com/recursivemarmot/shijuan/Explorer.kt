@@ -26,10 +26,13 @@ fun parsePlan(raw:String):Plan {
 
 fun relevance(item:Hit,terms:List<String>,plan:Plan?):Int {
     val name=canonical(item.title)
+    val key=bookKey(item.title)
     val info=canonical(item.info)
-    val score=terms.map(::canonical).filter(String::isNotEmpty).maxOfOrNull { q ->
+    val score=terms.filter { canonical(it).isNotEmpty() }.maxOfOrNull { term ->
+        val q=canonical(term)
         when {
-            name==q -> 100
+            key==bookKey(term) && q.isNotEmpty() -> 130
+            name==q -> 120
             name.startsWith(q) -> 85
             q in name -> 70
             q in info -> 45
@@ -38,9 +41,13 @@ fun relevance(item:Hit,terms:List<String>,plan:Plan?):Int {
     } ?: 0
     val author=canonical(plan?.author.orEmpty())
     val edition=canonical(plan?.edition.orEmpty())
-    return score + (if(author.isNotEmpty() && author in info) 12 else 0) +
-        (if(edition.isNotEmpty() && edition in name+info) 10 else 0) -
-        (if(item.info.startsWith("相关资料") || Regex("解读|精读|导读|书评|摘要").containsMatchIn(item.title) && score<100) 80 else 0)
+    val authorQuery=terms.any { canonical(it).length>=3 && canonical(it) in canonical(item.author) }
+    val intent=terms.firstOrNull()?.let(::knownWork)
+    val original=if(intent!=null && intent.author.substringAfterLast(' ').lowercase() in info) 8 else 0
+    return maxOf(score,if(authorQuery) 95 else 0)+original+
+        (if(author.isNotEmpty() && author in info) 12 else 0)+
+        (if(edition.isNotEmpty() && edition in name+info) 10 else 0)+
+        (if(item.format!=null) 5 else 0)-(if(isDerivative(item,terms)) 95 else 0)
 }
 
 fun rankHits(items:List<Hit>,terms:List<String>,plan:Plan?,boost:List<String> = emptyList()) =
@@ -81,6 +88,7 @@ class Explorer(private val scope:CoroutineScope,private val chat:suspend (String
     var busy by mutableStateOf(false)
     var hits by mutableStateOf<List<Hit>>(emptyList())
     var failed by mutableStateOf(emptySet<Int>())
+    var failures by mutableStateOf(emptyMap<Int,String>())
     var more by mutableStateOf(emptySet<Int>())
     var terms by mutableStateOf(emptyList<String>())
     var plan by mutableStateOf<Plan?>(null)
@@ -98,7 +106,7 @@ class Explorer(private val scope:CoroutineScope,private val chat:suspend (String
     fun clear() {
         stop()
         hits=emptyList();failed=emptySet();more=emptySet()
-        next.clear();errors.clear();terms=emptyList();plan=null;draft=null;boost=emptyList();status=""
+        next.clear();errors.clear();failures=emptyMap();terms=emptyList();plan=null;draft=null;boost=emptyList();status=""
     }
     fun prepare() {
         clear()
@@ -134,16 +142,19 @@ class Explorer(private val scope:CoroutineScope,private val chat:suspend (String
         val raw=query.trim().removeSurrounding("《","》").let { if(isIsbn(it)) canonical(it) else it }
         terms=listOfNotNull(raw,approved?.title,approved?.alias, catalogQuery(raw).takeIf { it!=raw },translatedTitle(raw).takeIf { it!=raw }).map { it.trim() }
             .filter { it.isNotBlank() && "://" !in it }.distinctBy(::canonical)
+        val work=knownWork(raw)
+        if(work!=null) terms=(terms+work.titles).distinctBy(::canonical)
         val ids=if(category==0 && isIsbn(raw)) listOf(0,4) else if(category!=0 || approved==null) providerIds(category) else when(approved.kind) {
             "paper" -> listOf(2,4,7,8)
             "report" -> listOf(3,2,7,8)
             "literature" -> listOf(6,1,0,7,8)
             else -> listOf(5,6,0,1,4,7,8)
         }
-        val preferred=approved?.alias?.takeIf { it.isNotBlank() } ?: approved?.title ?: raw
+        val preferred=approved?.alias?.takeIf { it.isNotBlank() } ?: approved?.title ?: work?.titles?.getOrNull(1) ?: raw
         val tasks=ids.map { id ->
             SourceQuery(id,when(id) {
                 0,1,2,3,4,8 -> preferred
+                5 -> work?.titles?.first() ?: approved?.title ?: raw
                 else -> approved?.title ?: raw
             })
         }.toMutableList()
@@ -177,10 +188,20 @@ class Explorer(private val scope:CoroutineScope,private val chat:suspend (String
                             val fresh=rows.filter { h -> hits.none { it.url==h.url } }
                             hits=rankHits(hits+fresh,terms,plan,boost)
                             errors.remove(task)
+                            if(errors.none { it.id==task.id }) failures=failures-task.id
                             if(task.id !in 5..6 && rows.isNotEmpty() && (page==0 || fresh.isNotEmpty()))
                                 next[task]=page+1 else next.remove(task)
                         } catch(e:CancellationException) { throw e }
-                        catch(_:Exception) { ensureActive(); errors.add(task) }
+                        catch(e:Exception) {
+                            ensureActive()
+                            errors.add(task)
+                            failures=failures+(task.id to when(e) {
+                                is java.net.SocketTimeoutException -> "请求超时"
+                                is java.net.UnknownHostException -> "域名不可达"
+                                is java.io.IOException -> Regex("HTTP [0-9]{3}").find(e.message.orEmpty())?.value ?: "网络连接失败"
+                                else -> "返回数据异常"
+                            })
+                        }
                         failed=errors.map { it.id }.toSet()
                         more=next.keys.map { it.id }.toSet()-failed
                         count++

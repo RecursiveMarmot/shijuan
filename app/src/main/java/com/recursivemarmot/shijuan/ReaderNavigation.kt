@@ -40,13 +40,13 @@ internal suspend fun PointerInputScope.observeReadingTaps(tap:(Int)->Unit) {
 internal fun destination(value:String,total:Int) = value.toIntOrNull()?.takeIf { it in 1..total }?.minus(1)
 
 @Composable
-internal fun PageNavigator(page:Int,total:Int,notes:List<Note>,previous:Int,edit:(Note)->Unit,restore:()->Unit,close:()->Unit,go:(Int)->Unit) {
+internal fun PageNavigator(page:Int,total:Int,notes:List<Note>,previous:Int,chapters:List<Chapter>,busy:Boolean,ready:Boolean,build:()->Unit,edit:(Note)->Unit,restore:()->Unit,close:()->Unit,go:(Int)->Unit) {
     var input by remember { mutableStateOf("") }
     val target = destination(input,total)
     val marks = remember(notes,total) {
         notes.filter { it.page in 0 until total }.sortedBy { it.page }
     }
-    Panel("跳页与书签",close) {
+    Panel("目录与标注",close) {
         Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,
             horizontalArrangement=Arrangement.spacedBy(12.dp)) {
             OutlinedTextField(input,{ input=it.filter(Char::isDigit).take(9) },Modifier.weight(1f),
@@ -58,7 +58,25 @@ internal fun PageNavigator(page:Int,total:Int,notes:List<Note>,previous:Int,edit
         if(previous in 0 until total && previous!=page)
             TextButton(restore) { Text("回到跳转前 · 第 "+(previous+1)+" 页") }
         var kind by remember { mutableIntStateOf(0) }
-        Segment(listOf("全部","书签","批注"),kind) { kind=it }
+        Segment(listOf("章节","书签","批注"),kind) { kind=it }
+        if(kind==0) {
+            if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if(chapters.isEmpty() && !busy)
+                Text(if(ready) "未发现章节标题，可直接输入页码" else "正在准备目录",color=colors.onSurfaceVariant)
+            if(!busy && !ready) TextButton(build) { Text("生成目录") }
+            Group {
+                LazyColumn(Modifier.heightIn(max=360.dp)) {
+                    items(chapters) { chapter ->
+                        Row(Modifier.fillMaxWidth().clickable { go(chapter.page) }.padding(16.dp)) {
+                            Text(chapter.title,Modifier.weight(1f),color=if(chapter==chapters.lastOrNull { it.page<=page })
+                                colors.primary else colors.onSurface)
+                            Text((chapter.page+1).toString(),color=colors.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+            return@Panel
+        }
         val filtered=marks.filter { kind==0 || it.bookmark==(kind==1) }
         if(filtered.isEmpty()) Text("这里还没有记录",color=colors.onSurfaceVariant)
         Group {

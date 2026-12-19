@@ -36,6 +36,20 @@ import kotlinx.coroutines.sync.withPermit
 import java.io.File
 
 class MainActivity : ComponentActivity() {
+    var volumeTurn: ((Int)->Unit)? = null
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        val direction = when(event.keyCode) {
+            android.view.KeyEvent.KEYCODE_VOLUME_UP -> -1
+            android.view.KeyEvent.KEYCODE_VOLUME_DOWN -> 1
+            else -> 0
+        }
+        val turn = volumeTurn
+        if(direction!=0 && turn!=null) {
+            if(event.action==android.view.KeyEvent.ACTION_DOWN && event.repeatCount==0) turn(direction)
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(applicationContext)
@@ -166,7 +180,7 @@ fun Home(vm: LibraryModel) {
                 }
             }
         }) { pad ->
-            Column(Modifier.fillMaxSize().padding(pad).imePadding()) {
+            Column(Modifier.fillMaxSize().padding(pad).consumeWindowInsets(pad).navigationBarsPadding().imePadding()) {
                 if (current != null) key(current.id) {
                     Reader(vm, current, notes.filter { it.book == current.id }, night, options)
                 } else holder.SaveableStateProvider(tab) {

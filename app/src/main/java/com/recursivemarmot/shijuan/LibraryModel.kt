@@ -24,6 +24,15 @@ class LibraryModel(private val app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { app.settings.edit { it[intPreferencesKey(key)] = value } }
     }
 
+    fun searchHistory(query:String?) {
+        viewModelScope.launch {
+            app.settings.edit { prefs ->
+                val key=stringPreferencesKey("recentSearch")
+                if(query==null) prefs.remove(key)
+                else prefs[key]=recentQueries(prefs[key].orEmpty().lines().filter(String::isNotBlank),query).joinToString("\n")
+            }
+        }
+    }
     private val gate = Mutex()
     fun file(id: String) = File(app.filesDir, id)
     var current by mutableStateOf<Book?>(null)

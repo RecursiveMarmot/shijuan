@@ -10,7 +10,7 @@ import org.xml.sax.Attributes
 import org.xml.sax.helpers.DefaultHandler
 import java.io.InputStream
 
-data class Hit(val title: String, val info: String, val url: String, val format: String? = null)
+data class Hit(val title: String, val info: String, val url: String, val format: String? = null, val author:String="",val year:String="",val availability:String="")
 
 val client = OkHttpClient.Builder()
     .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS))
@@ -20,7 +20,7 @@ val client = OkHttpClient.Builder()
 
 fun fetch(url: String): Response {
     require(url.toHttpUrl().isHttps) { "仅支持 HTTPS 链接" }
-    val response = client.newCall(Request.Builder().header("User-Agent","Shijuan/0.8 (https://github.com/RecursiveMarmot/shijuan)").url(url).build()).execute()
+    val response = client.newCall(Request.Builder().header("User-Agent","Margin/1.4 (https://github.com/RecursiveMarmot/shijuan)").url(url).build()).execute()
     if (!response.isSuccessful) {
         response.close()
         throw IOException("请求失败 HTTP " + response.code)
@@ -52,7 +52,7 @@ fun lookup(query: String, category: Int, page:Int=0): List<Hit> {
         .addQueryParameter("search", query).addQueryParameter("page",(page+1).toString())
     else "https://openlibrary.org/search.json".toHttpUrl().newBuilder()
         .addQueryParameter("q", if(isIsbn(query)) "isbn:"+canonical(query) else catalogQuery(query)).addQueryParameter("limit", "16")
-        .addQueryParameter("offset",(page*16).toString()).addQueryParameter("fields","key,title,author_name,first_publish_year")
+        .addQueryParameter("offset",(page*16).toString()).addQueryParameter("fields","key,title,author_name,first_publish_year,ebook_access,edition_count")
     val json = fetch(url.build().toString()).use { response ->
         val source = response.body!!.source()
         require(!source.request(2_000_000)) { "结果过大，请缩小搜索范围" }
@@ -109,12 +109,24 @@ fun parseHits(json: JSONObject, free: Boolean): List<Hit> = buildList {
                     "en" -> "英文 · "
                     else -> ""
                 }
-                add(Hit(title, "$language$author · Gutenberg", link, "EPUB"))
+                add(Hit(title, "$language$author · Gutenberg", link, "EPUB",author=author))
             }
         } else {
             val author = item.optJSONArray("author_name")?.optString(0).orEmpty()
             val key = item.optString("key")
-            if (key.startsWith("/works/")) add(Hit(title, "$author · Open Library", "https://openlibrary.org$key"))
+            val year=item.optString("first_publish_year").takeIf { it.toIntOrNull()!=null }.orEmpty()
+            val editions=item.optInt("edition_count")
+            val label=when(item.optString("ebook_access")) {
+                "public" -> "在线阅读"
+                "borrowable" -> "可借阅"
+                "printdisabled" -> "受限借阅"
+                else -> "书目信息"
+            }
+            if (key.startsWith("/works/")) add(Hit(title,
+                listOf(author,year.takeIf { it.isNotEmpty() }?.let {"首版 $it"},
+                    if(editions>1) "$editions 个版本" else null,"Open Library").filterNotNull()
+                    .filter(String::isNotBlank).joinToString(" · "),"https://openlibrary.org$key",
+                author=author,year=year,availability=label))
         }
     }
 }

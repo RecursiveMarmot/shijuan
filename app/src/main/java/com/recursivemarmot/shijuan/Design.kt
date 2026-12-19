@@ -21,7 +21,7 @@ fun Panel(title:String,close:()->Unit,content:@Composable ColumnScope.()->Unit) 
     ModalBottomSheet(onDismissRequest=close, sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true),
         containerColor=colors.background,contentColor=colors.onBackground,
         shape=RoundedCornerShape(topStart=28.dp,topEnd=28.dp),
-        dragHandle={ Box(Modifier.padding(top=10.dp,bottom=6.dp).size(38.dp,5.dp)
+        dragHandle={ Box(Modifier.statusBarsPadding().padding(top=10.dp,bottom=6.dp).size(38.dp,5.dp)
             .background(colors.onSurface.copy(alpha=.18f),CircleShape)) }) {
         Row(Modifier.fillMaxWidth().padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically) {
             Text(title,Modifier.weight(1f),fontSize=21.sp,fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis)
